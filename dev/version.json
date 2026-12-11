@@ -1,0 +1,10 @@
+{
+  "channel": "dev",
+  "version": "c70b86a",
+  "commit": "c70b86af06298d5d0a25646699a851daf41622c9",
+  "models": {
+    "eti-pg/chladni-models": "main",
+    "eti-pg/chladni-models-eksperymenty": "main"
+  },
+  "built": "2026-12-11T14:14:00.601Z"
+}

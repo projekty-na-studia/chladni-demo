@@ -1,0 +1,10 @@
+{
+  "channel": "stable",
+  "version": "strona-v0.3.3",
+  "commit": "c70b86af06298d5d0a25646699a851daf41622c9",
+  "models": {
+    "eti-pg/chladni-models": "751c294889f1ea1eb1275275133898eb8bd4c8d8",
+    "eti-pg/chladni-models-eksperymenty": "d5062d7bef901e8949cadc4c33fe920831b6a339"
+  },
+  "built": "2026-12-11T14:13:51.005Z"
+}

@@ -1,0 +1,418 @@
+<!doctype html>
+<html lang="pl">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Figury Chladniego – symulacja i sieć</title>
+    <script type="module" crossorigin src="./assets/index-Bvj2uvuE.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-CYIYniJq.css">
+  </head>
+  <body>
+    <header>
+      <h1>Figury Chladniego</h1>
+      <p class="lead">
+        Piasek na drgającej płycie zbiera się na liniach węzłowych. Kolejno: symulator cząstek, jego mapa gęstości ρ,
+        predykcja modelu uruchomionego w pętli od tego samego ρ(0) oraz różnica między modelem a symulacją.
+      </p>
+      <p class="site-banner" id="site-banner" hidden></p>
+      <nav class="tabs" role="tablist" aria-label="Widok">
+        <button role="tab" id="tab-btn-sim" aria-selected="true" aria-controls="tab-sim">Symulacja i modele</button>
+        <button role="tab" id="tab-btn-overview" aria-selected="false" aria-controls="tab-overview">Przegląd modeli</button>
+        <button role="tab" id="tab-btn-loop" aria-selected="false" aria-controls="tab-loop">Pętla ciągła</button>
+        <button role="tab" id="tab-btn-film" aria-selected="false" aria-controls="tab-film">Pola z filmu</button>
+      </nav>
+    </header>
+
+    <main>
+      <div id="tab-sim" role="tabpanel" aria-labelledby="tab-btn-sim">
+        <section class="controls" aria-label="Parametry">
+          <fieldset id="fs-mode" class="card">
+            <legend>Mod płyty</legend>
+            <select id="preset" class="wide" aria-label="Gotowy mod" title="Gotowe mody: z zakresu użytego w treningu i wyższe, których sieci nie widziały">
+              <option value="custom">własny mod</option>
+            </select>
+            <div class="row mode-row">
+              <label title="m – liczba półfal fali stojącej (pierwszy składnik)">m <input id="m" type="number" min="1" max="16" step="1" value="3" /></label>
+              <label title="n – liczba półfal fali stojącej (drugi składnik)">n <input id="n" type="number" min="1" max="16" step="1" value="5" /></label>
+              <button id="mix-equal" type="button" class="small" title="Oba składniki po równo: a = b = 1/√2 (θ = 45°)">po równo</button>
+            </div>
+            <div class="row mix-row" title="Proporcja składników fali: f = a·sin(πnx)·sin(πmy) + b·sin(πmx)·sin(πny), a = cos θ, b = sin θ. Liczy się tylko proporcja a : b – razem z m, n wyznacza figurę.">
+              <label for="theta">proporcja</label>
+              <input id="theta" type="range" min="-90" max="90" step="5" value="45" list="theta-ticks" aria-label="Proporcja a : b (kąt θ)" />
+              <datalist id="theta-ticks">
+                <option value="-90"></option><option value="-45"></option><option value="0"></option><option value="45"></option><option value="90"></option>
+              </datalist>
+              <output id="theta-out" for="theta"></output>
+              <input id="a" type="hidden" value="0.7071" />
+              <input id="b" type="hidden" value="0.7071" />
+            </div>
+            <div class="row sim" id="fs-sim">
+              <span class="hint fixed-params" title="Stałe, bo wszystkie modele uczono przy tych wartościach i żaden nie dostaje ich na wejściu">symulator: siła drgań 0,05 · 20 000 cząstek</span>
+              <label title="Ziarno losowania: ta sama wartość daje ten sam przebieg symulacji">ziarno <input id="seed" type="number" min="0" step="1" value="0" /></label>
+            </div>
+          </fieldset>
+          <fieldset id="fs-model-a" class="card">
+            <legend id="legend-a">Model</legend>
+            <select id="predictor" class="wide" aria-label="Model" title="Model, który przewiduje kolejne kroki od tego samego stanu początkowego co symulacja">
+              <option value="loading" disabled selected>Sieci: wczytywanie listy…</option>
+            </select>
+            <p class="model-desc hint" id="model-desc-a" aria-live="polite"></p>
+          </fieldset>
+          <fieldset id="fs-model-b" class="card">
+            <legend>Model B – porównanie</legend>
+            <select id="predictor-b" class="wide" aria-label="Model do porównania" title="Drugi model (B) liczony obok pierwszego (A) od tego samego stanu początkowego">
+              <option value="none" selected>— bez porównania —</option>
+            </select>
+            <p class="model-desc hint" id="model-desc-b" aria-live="polite"></p>
+          </fieldset>
+          <div class="errbar" id="fs-err">
+            <span class="bar-title">Błąd</span>
+            <label id="lbl-diff-target" hidden title="Którą różnicę pokazać w panelu różnicy">
+              różnica
+              <select id="diff-target">
+                <option value="a">A − symulacja</option>
+                <option value="b">B − symulacja</option>
+                <option value="ab">A − B</option>
+              </select>
+            </label>
+            <label id="lbl-sym" title="Uśrednia obie mapy po odbiciach i obrotach, które nie zmieniają |f| – różnice wynikające tylko z losowości znikają">
+              <input id="sym" type="checkbox" checked /><span>uwzględnij symetrię figury (<span id="sym-info"></span>)</span>
+            </label>
+          </div>
+        </section>
+
+        <section class="timeline" id="timeline" aria-label="Odtwarzanie i oś czasu">
+          <div class="buttons">
+            <button id="play" class="primary">▶ Start</button>
+            <button id="step">Krok</button>
+            <button id="reset">Reset</button>
+          </div>
+          <input id="time" type="range" min="0" max="0" step="1" value="0" aria-label="Klatka" />
+          <span id="time-out">t = 0</span>
+          <div class="buttons">
+            <label>tempo
+              <select id="speed">
+                <option value="0.3333">wolno</option>
+                <option value="2" selected>normalnie</option>
+                <option value="5">szybko</option>
+              </select>
+            </label>
+            <button id="share" title="Kopiuje adres strony z bieżącymi ustawieniami (mod, modele, widoczny krok) – kto go otworzy, zobaczy ten sam widok">Kopiuj link</button>
+          </div>
+        </section>
+
+        <section class="panels">
+          <div class="loader" id="loader" hidden role="status" aria-live="polite">
+            <div class="loader-card"><span class="spinner" aria-hidden="true"></span><span id="loader-text"></span></div>
+          </div>
+          <figure>
+            <canvas id="particles" width="512" height="512"></canvas>
+            <figcaption>Symulacja: ziarna piasku<br /><span class="hint">jaśniejsze tło – linie węzłowe, gdzie płyta prawie nie drga</span></figcaption>
+          </figure>
+          <figure>
+            <canvas id="rho-sim" width="512" height="512"></canvas>
+            <figcaption>Symulacja: gęstość piasku<br /><span class="hint">ziarna policzone w siatce 64×64 – to widzi sieć<span id="sim-blur"></span></span><br /><span class="hint" id="color-scale"></span></figcaption>
+          </figure>
+          <figure>
+            <canvas id="rho-pred" width="512" height="512"></canvas>
+            <figcaption><span id="pred-prefix">Model</span><span id="pred-label"></span><br /><span class="hint" id="pred-mass"></span></figcaption>
+          </figure>
+          <figure id="fig-pred-b" hidden>
+            <canvas id="rho-pred-b" width="512" height="512"></canvas>
+            <figcaption>Model B: <span id="pred-label-b"></span><br /><span class="hint" id="pred-mass-b"></span></figcaption>
+          </figure>
+          <figure>
+            <canvas id="rho-diff" width="512" height="512"></canvas>
+            <figcaption>
+              <span id="diff-title">Różnica: model − symulacja</span><span id="diff-mode"></span><br />
+              <span class="hint"><span class="swatch over"></span><span id="diff-over">model ma za dużo piasku</span> <span class="swatch under"></span><span id="diff-under">za mało</span>
+              · skala ±<span id="diff-scale">0</span></span>
+            </figcaption>
+          </figure>
+        </section>
+
+        <section class="charts">
+          <canvas id="chart-nodal"></canvas>
+          <canvas id="chart-mse"></canvas>
+          <canvas id="chart-field"></canvas>
+        </section>
+
+        <section class="compare" id="compare" hidden aria-label="Porównanie modeli">
+          <table>
+            <thead>
+              <tr><th></th><th>ilość piasku</th><th id="cmp-err-head">błąd względem symulacji</th><th>piasek na liniach węzłowych</th></tr>
+            </thead>
+            <tbody id="cmp-body"></tbody>
+          </table>
+          <p class="hint" id="cmp-note"></p>
+        </section>
+
+        <section class="about">
+          <h2>Jak to działa</h2>
+          <p class="about-hint">Najedź na akapit, żeby podświetlić elementy, których dotyczy; kliknij, żeby do nich przewinąć.</p>
+          <ul>
+            <li data-show="particles fs-mode fs-sim">
+              <b>Symulator.</b> W każdym kroku cząstka skacze losowo o U(−s, s) w x i y, gdzie s = max(v·|f|, 0,002).
+              Tam, gdzie płyta prawie nie drga, skoki są krótkie i piasek się zbiera. To ta sama reguła, której
+              używamy do generowania danych treningowych.
+            </li>
+            <li data-show="fs-mode particles">
+              <b>Gotowe mody.</b> Lista przy parametrach płyty ma mody z zakresu użytego w treningu (m, n ≤ 7) i wyższe,
+              których żadna sieć nie widziała. Na wyższych modach widać, czy sieć nauczyła się reguły ruchu piasku,
+              czy tylko zapamiętała znane figury.
+            </li>
+            <li data-show="rho-sim particles">
+              <b>Dane dla sieci.</b> Co 5 kroków zapisujemy mapę gęstości 64×64 o średniej 1. Sieć dostaje parę
+              (ρ(t), f) i przewiduje ρ(t+1), czyli stan o 5 kroków symulatora później.
+            </li>
+            <li data-show="rho-pred chart-nodal chart-mse timeline">
+              <b>Pętla autoregresyjna.</b> Model dostaje tylko ρ(0), a dalej karmi się własnymi przewidywaniami. Wykresy
+              pokazują, jak szybko błąd narasta i czy tempo powstawania figury jest właściwe.
+            </li>
+            <li data-show="chart-mse rho-diff lbl-sym">
+              <b>Błąd a losowość.</b> Nawet idealny model różni się od pojedynczego przebiegu symulacji, bo liczba
+              cząstek w kratce jest losowa: MSE ≈ 64²/N ≈ 0,2 przy 20 000 cząstek (przerywana linia na wykresie).
+              Reguła ruchu zależy tylko od |f|, więc odbicia i obroty płyty, które nie zmieniają |f|, nie zmieniają też
+              rozkładu piasku. Uśrednienie obu map po tych symetriach usuwa różnice typu „więcej w prawym górnym rogu,
+              mniej w lewym dolnym” i obniża poziom szumu nawet 8-krotnie. Panel różnicy wyróżnia wtedy obszar
+              podstawowy – najmniejszą część płyty, z której symetrie odtwarzają całość. Udział w węzłach jest sumą po
+              całej płycie, więc symetria go nie zmienia.
+            </li>
+            <li data-show="chart-field rho-diff">
+              <b>Gdzie model się myli.</b> Szum rośnie z gęstością (σ² ≈ ρ / (λ·k), λ = N/64² cząstek na kratkę, k –
+              liczba kratek uśrednionych po symetriach), więc największe różnice zawsze widać na liniach węzłowych, gdzie
+              jest najwięcej piasku. Wykres „Błąd w funkcji |f|” porównuje błąd z oczekiwanym szumem osobno dla każdej
+              strefy płyty: gdy błąd leży na linii szumu, model myli się tylko o tyle, ile wynosi sama losowość.
+            </li>
+            <li data-show="rho-pred predictor">
+              <b>Modele.</b> Domyślnie panel modelu pokazuje wytrenowaną sieć CNN; działa ona bezpośrednio w
+              przeglądarce. Drugi model można wybrać do porównania – oba liczą się obok siebie od tego samego stanu
+              początkowego.
+            </li>
+          </ul>
+        </section>
+      </div>
+      <section id="tab-overview" class="overview" role="tabpanel" aria-labelledby="tab-btn-overview" hidden>
+        <p class="lead">
+          Każdy gotowy mod uruchomiony dla wszystkich modeli z listy, od tego samego rozsypania piasku (ziarno 0).
+          Kolor opisu pod mapą mówi, jak daleko błąd modelu jest od samej losowości symulacji: zielony – blisko,
+          żółty – kilka razy więcej, czerwony – wyraźnie więcej.
+        </p>
+        <div class="overview-bar">
+          <div class="step-switch" id="ov-steps" role="group" aria-label="Krok symulacji">
+            krok
+            <button data-step="50" aria-pressed="false">50</button>
+            <button data-step="150" aria-pressed="false">150</button>
+            <button data-step="500" aria-pressed="true">500</button>
+          </div>
+          <div class="progress" aria-hidden="true"><div class="progress-fill" id="ov-progress"></div></div>
+          <span class="hint" id="ov-status" role="status" aria-live="polite"></span>
+        </div>
+        <div class="overview-grid-wrap"><table class="overview-grid" id="ov-grid"></table></div>
+        <h2>Błąd w czasie (z symetrią)</h2>
+        <div class="ov-legend" id="ov-legend"></div>
+        <div class="overview-charts" id="ov-charts"></div>
+      </section>
+      <section id="tab-loop" class="loop" role="tabpanel" aria-labelledby="tab-btn-loop" hidden>
+        <p class="lead">
+          Symulator i model liczą się bez końca. Kliknięcie modu zmienia pole drgań <b>w trakcie</b>, bez resetu: od
+          następnego kroku obaj dostają nowe pole, a piasek zostaje tam, gdzie był, i przechodzi do nowej figury.
+          Takiego przejścia sieci nie widziały w treningu – widać tu, czy model jest stabilny na długim horyzoncie
+          i czy po każdej zmianie błąd wraca do poziomu samej losowości.
+        </p>
+        <section class="controls loop-controls" aria-label="Parametry pętli">
+          <fieldset class="card" id="lp-fs-model">
+            <legend id="lp-legend-a">Model</legend>
+            <select id="lp-model" class="wide" aria-label="Model w pętli ciągłej">
+              <option value="" disabled selected>wczytywanie listy…</option>
+            </select>
+            <p class="model-desc hint" id="lp-model-desc" aria-live="polite"></p>
+          </fieldset>
+          <fieldset class="card" id="lp-fs-model-b">
+            <legend>Model B – porównanie</legend>
+            <select id="lp-model-b" class="wide" aria-label="Model do porównania w pętli ciągłej" title="Drugi model (B) liczony obok pierwszego (A) od tego samego stanu początkowego; wybór zaczyna przebieg od nowa">
+              <option value="none" selected>— bez porównania —</option>
+            </select>
+            <p class="model-desc hint" id="lp-model-desc-b" aria-live="polite"></p>
+          </fieldset>
+          <fieldset class="card" id="lp-fs-modes">
+            <legend>Mod płyty – kliknij, żeby zmienić pole w trakcie</legend>
+            <div class="lp-modes" id="lp-modes" role="group" aria-label="Mod płyty"></div>
+            <span class="hint fixed-params" title="Stałe, bo wszystkie modele uczono przy tych wartościach i żaden nie dostaje ich na wejściu">symulator: siła drgań 0,05 · 20 000 cząstek · ziarno 0</span>
+          </fieldset>
+        </section>
+
+        <section class="timeline" aria-label="Sterowanie pętlą">
+          <div class="buttons">
+            <button id="lp-play" class="primary">▶ Start</button>
+            <button id="lp-reset" title="Nowe rozsypanie piasku z rozkładu równomiernego">Reset</button>
+          </div>
+          <span id="lp-status" class="lp-status" role="status" aria-live="off"></span>
+          <span id="lp-rate" class="hint lp-rate"></span>
+          <div class="buttons">
+            <label title="Oś czasu na obu wykresach pod mapami">oś czasu
+              <select id="lp-xscale">
+                <option value="log" selected>log – cała historia</option>
+                <option value="lin">liniowa – ostatnie 2500 kroków</option>
+              </select>
+            </label>
+            <label>tempo
+              <select id="lp-speed">
+                <option value="0.3333">wolno</option>
+                <option value="2" selected>normalnie</option>
+                <option value="5">szybko</option>
+              </select>
+            </label>
+            <button id="lp-share" title="Kopiuje adres strony z tą zakładką, modelem i modem">Kopiuj link</button>
+          </div>
+        </section>
+
+        <section class="panels" id="lp-panels">
+          <figure>
+            <canvas id="lp-particles" width="512" height="512"></canvas>
+            <figcaption>Symulacja: ziarna piasku<br /><span class="hint">jaśniejsze tło – linie węzłowe bieżącego modu</span></figcaption>
+          </figure>
+          <figure>
+            <canvas id="lp-rho-sim" width="512" height="512"></canvas>
+            <figcaption>Symulacja: gęstość piasku<br /><span class="hint">skala kolorów dopasowuje się płynnie do figury<span id="lp-sim-blur"></span></span></figcaption>
+          </figure>
+          <figure>
+            <canvas id="lp-rho-pred" width="512" height="512"></canvas>
+            <figcaption><span id="lp-pred-prefix">Model</span>: <span id="lp-pred-label"></span><br /><span class="hint" id="lp-pred-mass"></span></figcaption>
+          </figure>
+          <figure id="lp-fig-pred-b" hidden>
+            <canvas id="lp-rho-pred-b" width="512" height="512"></canvas>
+            <figcaption>Model B: <span id="lp-pred-label-b"></span><br /><span class="hint" id="lp-pred-mass-b"></span></figcaption>
+          </figure>
+          <figure>
+            <canvas id="lp-rho-diff" width="512" height="512"></canvas>
+            <figcaption>
+              <span id="lp-diff-title">Różnica: model − symulacja</span>, uśredniona po symetriach<br />
+              <span class="hint"><span class="swatch over"></span><span id="lp-diff-over">za dużo piasku</span> <span class="swatch under"></span><span id="lp-diff-under">za mało</span>
+              · skala ±<span id="lp-diff-scale">0</span></span>
+              <br />
+              <label id="lp-lbl-diff-target" hidden>
+                różnica
+                <select id="lp-diff-target">
+                  <option value="a">A − symulacja</option>
+                  <option value="b">B − symulacja</option>
+                  <option value="ab">A − B</option>
+                </select>
+              </label>
+            </figcaption>
+          </figure>
+        </section>
+
+        <section class="charts loop-charts">
+          <canvas id="lp-chart-mse"></canvas>
+          <canvas id="lp-chart-nodal"></canvas>
+        </section>
+      </section>
+      <section id="tab-film" class="loop film" role="tabpanel" aria-labelledby="tab-btn-film" hidden>
+        <p class="lead">
+          Pola drgań odtworzone z prawdziwego filmu z płytą Chladniego: w stanie ustalonym gęstość piasku
+          ρ ∝ 1/|f|², więc z jasności piasku na klatkach da się odczytać kształt |f̂| ∝ ρ<sup>−1/2</sup>. Piasek startuje
+          rozsypany równomiernie, a symulator i model dostają pole z filmu. Oprócz dwóch stanów ustalonych (figury A i C)
+          odtworzyliśmy stany przejściowe między nimi, więc pole zmienia się od stanu do stanu, tak jak na nagraniu –
+          domyślnie skokami, żeby piasek zdążył się ułożyć pod każdym polem, albo płynnie. Panele: klatka z filmu, odczytane z niej pole, symulator, mapa naszej sieci
+          i ta sama mapa jako ziarna piasku; pod symulacją liczba mówi, na ile piasek zgadza się z filmem.
+        </p>
+        <p class="hint">
+          Te pola różnią się od modów, na których uczono sieci: znamy tylko |f̂| (bez znaku), w skali 0..1, a linie
+          węzłowe mają szerokość pasm piasku z filmu. To sprawdzian poza danymi treningowymi.
+          Skąd pola: <code>scripts/film/</code>, zgłoszenie #95.
+        </p>
+        <section class="controls loop-controls" aria-label="Parametry">
+          <fieldset class="card">
+            <legend>Model</legend>
+            <select id="fm-model" class="wide" aria-label="Model w zakładce pól z filmu">
+              <option value="" disabled selected>wczytywanie listy…</option>
+            </select>
+            <p class="model-desc hint" id="fm-model-desc" aria-live="polite"></p>
+          </fieldset>
+          <fieldset class="card">
+            <legend>Stany z filmu, w kolejności nagrania – kliknij, żeby przejść od razu</legend>
+            <div class="lp-group-buttons fm-fields" id="fm-fields" role="group" aria-label="Pole z filmu"></div>
+            <div class="fm-auto">
+              <label><input type="checkbox" id="fm-auto" checked /> zmieniaj samo wzdłuż filmu, tam i z powrotem</label>
+              <label>sposób
+                <select id="fm-mode" title="Skokami: pole stoi, aż piasek się ułoży, potem zmienia się od razu. Płynnie: pole przenika się na bieżąco.">
+                  <option value="0" selected>skokami przez stany z filmu</option>
+                  <option value="2">skokami, z 2 krokami pośrednimi</option>
+                  <option value="plynnie">płynnie</option>
+                </select>
+              </label>
+              <label>czas na stan z filmu
+                <select id="fm-segment">
+                  <option value="2000">2 s</option>
+                  <option value="3000" selected>3 s</option>
+                  <option value="5000">5 s</option>
+                  <option value="8000">8 s</option>
+                </select>
+              </label>
+            </div>
+            <span class="hint">pogrubione – stany ustalone figur A i C; numery – stany przejściowe (piasek jeszcze w ruchu, pole przybliżone)</span>
+            <span class="hint fixed-params">symulator: siła drgań 0,05 · 20 000 cząstek · ziarno 0</span>
+          </fieldset>
+        </section>
+
+        <section class="timeline" aria-label="Sterowanie">
+          <div class="buttons">
+            <button id="fm-play" class="primary">▶ Start</button>
+            <button id="fm-reset" title="Nowe rozsypanie piasku z rozkładu równomiernego">Reset</button>
+          </div>
+          <span id="fm-status" class="lp-status" role="status" aria-live="off"></span>
+          <div class="buttons">
+            <label>tempo
+              <select id="fm-speed" title="Ile klatek symulacji (po 5 kroków) na odświeżenie ekranu">
+                <option value="0.1">wolno</option>
+                <option value="0.3333" selected>normalnie</option>
+                <option value="2">szybko</option>
+              </select>
+            </label>
+            <button id="fm-share" title="Kopiuje adres strony z tą zakładką, modelem i polem">Kopiuj link</button>
+          </div>
+        </section>
+
+        <section class="panels fm-panels">
+          <figure>
+            <div class="fm-frame">
+              <img id="fm-frame-a" alt="Zmniejszona klatka z filmu z płytą Chladniego" hidden />
+              <img id="fm-frame-b" alt="" aria-hidden="true" hidden />
+            </div>
+            <figcaption>Film: <span id="fm-frame-label"></span><br /><span class="hint">klatka zmniejszona, po korekcie perspektywy · źródło:
+              <a id="fm-frame-source" href="#" target="_blank" rel="noopener noreferrer">rolka z serwisu Facebook</a></span></figcaption>
+          </figure>
+          <figure>
+            <canvas id="fm-field" width="512" height="512"></canvas>
+            <figcaption>Pole |f̂| odczytane z filmu – wejście symulatora i sieci<br /><span class="hint">ciemne – linie węzłowe (tu zbiera się piasek), jasne – strzałki drgań; <span id="fm-field-label"></span></span></figcaption>
+          </figure>
+          <figure>
+            <canvas id="fm-particles" width="512" height="512"></canvas>
+            <figcaption>Symulator (nasza reguła ruchu) z polem z filmu<br /><span class="hint">kształt figur się zgadza, tempo nie – na filmie piasek rusza z opóźnieniem (E21) · <span id="fm-film-info"></span></span></figcaption>
+          </figure>
+          <figure class="fm-ours">
+            <div class="fm-ours-frame">
+              <span class="fm-ours-badge">nasza sieć</span>
+              <canvas id="fm-rho-pred" width="512" height="512"></canvas>
+            </div>
+            <figcaption><b>Nasza sieć:</b> <span id="fm-pred-label"></span><br /><span class="hint" id="fm-pred-info"></span></figcaption>
+          </figure>
+          <figure class="fm-ours">
+            <div class="fm-ours-frame">
+              <span class="fm-ours-badge">nasza sieć – ziarna</span>
+              <canvas id="fm-net-particles" width="512" height="512"></canvas>
+            </div>
+            <figcaption><b>Nasza sieć jako piasek</b><br /><span class="hint">ziarna rozłożone na nowo według mapy sieci w każdej klatce – do porównania z symulatorem obok</span></figcaption>
+          </figure>
+        </section>
+
+        <section class="charts loop-charts">
+          <canvas id="fm-chart-mse"></canvas>
+          <canvas id="fm-chart-nodal"></canvas>
+        </section>
+      </section>
+    </main>
+    <footer class="site-footer" id="site-footer" hidden></footer>
+  </body>
+</html>
